@@ -12,15 +12,17 @@ use Flarum\Extend\Event;
 use Flarum\Extend\Frontend;
 use Flarum\Extend\Locales;
 use Flarum\Extend\Model;
+use Flarum\Extend\Routes;
 use Flarum\Extend\Settings;
 use Flarum\Settings\SettingsRepositoryInterface;
 use FoF\MergeDiscussions\Events\MergingDiscussions;
+use Michaelbelgium\Discussionviews\Api\ListUniqueViewersController;
 use Michaelbelgium\Discussionviews\Listeners;
 use Michaelbelgium\Discussionviews\Models\DiscussionView;
 use Michaelbelgium\Discussionviews\Resource\DiscussionViewResource;
+use Michaelbelgium\Discussionviews\UniqueViewers;
 
 $settings = resolve(SettingsRepositoryInterface::class);
-$relationshipUnique = 'uniqueViews'; //discussion->uniqueViews()
 $relationship = 'views'; //$discussion->views()
 $relationshipLatest = 'latestViews';
 
@@ -28,10 +30,6 @@ $defaultIncludes = [];
 
 if ($settings->get('michaelbelgium-discussionviews.show_viewlist', true)) {
     array_push($defaultIncludes, $relationshipLatest, $relationshipLatest . '.user');
-}
-
-if ($settings->get('michaelbelgium-discussionviews.show_footer_viewlist', false)) {
-    array_push($defaultIncludes, $relationshipUnique, $relationshipUnique . '.user');
 }
 
 return [
@@ -49,13 +47,6 @@ return [
             $model->hasMany(DiscussionView::class)->orderBy('visited_at', 'DESC')->orderBy('id', 'DESC')
         )->relationship($relationshipLatest, fn (AbstractModel $model) =>
             $model->{$relationship}()->limit($settings->get('michaelbelgium-discussionviews.max_listcount', 5))
-        )->relationship($relationshipUnique, fn (AbstractModel $model) =>
-            $model->hasMany(DiscussionView::class)
-                ->select(['discussion_id', 'user_id'])
-                ->selectRaw('MAX(id) as id, MAX(visited_at) as visited_at')
-                ->whereNotNull('user_id')
-                ->groupBy('discussion_id', 'user_id')
-                ->orderByRaw('MAX(visited_at) DESC')
         ),
 
     new Settings()
@@ -70,8 +61,7 @@ return [
         ->serializeToForum('toggleFilter', 'michaelbelgium-discussionviews.show_filter')
         ->serializeToForum('abbrNumber', 'michaelbelgium-discussionviews.abbr_numbers')
         ->serializeToForum('showViewList', 'michaelbelgium-discussionviews.show_viewlist')
-        ->serializeToForum('showFooterViewList', 'michaelbelgium-discussionviews.show_footer_viewlist')
-        ->serializeToForum('maxListCount', 'michaelbelgium-discussionviews.max_listcount'),
+        ->serializeToForum('showFooterViewList', 'michaelbelgium-discussionviews.show_footer_viewlist'),
 
     new ApiResource(DiscussionResource::class)
         ->fields(fn() => [
@@ -95,10 +85,20 @@ return [
                 ->visible(fn (Discussion $model, Context $context) => $context->getActor()->can('readViewlist', $model))
                 ->type('discussionview'),
 
-            Schema\Relationship\ToMany::make($relationshipUnique)
-                ->includable()
-                ->visible(fn (Discussion $model, Context $context) => $context->getActor()->can('readViewlist', $model))
-                ->type('discussionview'),
+            Schema\Arr::make('uniqueViewers')
+                ->visible(fn (Discussion $model, Context $context) =>
+                    $context->showing(DiscussionResource::class)
+                    && $settings->get('michaelbelgium-discussionviews.show_footer_viewlist')
+                    && $context->getActor()->can('readViewlist', $model)
+                )
+                ->get(fn (Discussion $model, Context $context) =>
+                    resolve(UniqueViewers::class)->page(
+                        $model,
+                        $context->getActor(),
+                        0,
+                        (int) $settings->get('michaelbelgium-discussionviews.max_listcount')
+                    )
+                ),
 
             Schema\Boolean::make('resetViews')
                 ->visible(false)
@@ -127,4 +127,7 @@ return [
         ]),
 
     new ApiResource(DiscussionViewResource::class),
+
+    new Routes('api')
+        ->get('/discussions/{id}/viewers', 'discussions.viewers', ListUniqueViewersController::class),
 ];
