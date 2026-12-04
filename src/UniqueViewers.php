@@ -13,7 +13,7 @@ use Michaelbelgium\Discussionviews\Models\DiscussionView;
  */
 class UniqueViewers
 {
-    public const int DEFAULT_PAGE_SIZE = 50;
+    public const int DEFAULT_PAGE_SIZE = 15;
     public const int MAX_PAGE_SIZE = 100;
 
     public function __construct(private readonly SlugManager $slugManager) {}
